@@ -1,0 +1,6 @@
+*.pyc
+venv/
+
+.pulumi/kind/*.yaml
+kubeconfig.yaml
+bandit-report.json

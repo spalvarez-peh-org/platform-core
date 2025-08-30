@@ -1,0 +1,19 @@
+config:
+  app:cluster-info:
+    name: pe-prod
+    kind-image: kindest/node:v1.31.0
+    wait-seconds: 60
+  app:network:
+    dockerNetwork: vpc-sandbox
+    vpcCidr: 10.20.0.0/16
+    podCidr: 10.21.0.0/16
+    serviceCidr: 10.22.0.0/16
+    extraPortMappings: 
+      - hostPort: 8080
+        containerPort: 80
+        protocol: TCP
+      - hostPort: 8443
+        containerPort: 443
+        protocol: TCP
+  app:flux:
+    version: 2.16.4

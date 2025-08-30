@@ -1,0 +1,16 @@
+[project]
+name = "platform-core"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "bandit>=1.8.6",
+    "black>=25.1.0",
+    "isort>=6.0.1",
+    "mypy>=1.17.1",
+    "pulumi>=3.0.0,<4.0.0",
+    "pulumi-command>=1.1.0",
+    "pulumi-kubernetes>=4.23.0",
+    "pyyaml>=6.0.2",
+    "ruff>=0.12.11",
+    "types-pyyaml>=6.0.12.20250822",
+]

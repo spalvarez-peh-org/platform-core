@@ -1,0 +1,218 @@
+version: 2.1
+
+orbs:
+  pulumi: pulumi/pulumi@2.1.0
+  python: circleci/python@3.2.0
+  bats: circleci/bats@1.1.0
+
+globals:
+  - &context PLATFORM_ADMIN
+
+on-push-main: &on-push-main
+  branches:
+    only: /main/
+  tags:
+    ignore: /.*/
+
+on-tag-main: &on-tag-main
+  branches:
+    ignore: /.*/
+  tags:
+    only: /.*/
+
+executors:
+  local-machine:
+    machine: true
+    resource_class: peh_runner/local_laptop_runner
+    working_directory: ~/project
+
+commands:
+
+  setup-uv-environment:
+    description: Setup clean uv virtual environment
+    steps:
+      - run:
+          name: Setup clean uv environment
+          command: |
+            uv venv --clear
+            uv add -r requirements.txt
+            uv sync --all-groups
+  static-analysis:
+    description: Lint python project
+    steps:
+      - run:
+          name: Lint Python project
+          command: |
+            uv run ruff check . 
+  
+  lint-code:
+    description: Code linting
+    steps:
+      - run:
+          name: Check code formatting with black
+          command: |
+            uv run black --check --diff __main__.py modules/
+      - run:
+          name: Type check with mypy
+          command: |
+            uv run mypy __main__.py modules/ --explicit-package-bases --ignore-missing-imports --show-error-codes
+      - run:
+          name: Check import sorting with isort
+          command: |
+            uv run isort --check-only --diff __main__.py modules/
+  
+  security-scan:
+    description: Run security analysis with bandit
+    steps:
+      - run:
+          name: Security scan with bandit
+          command: |
+            uv run bandit -r __main__.py modules/ -f json -o bandit-report.json || true
+            uv run bandit -r __main__.py modules/ -ll
+  
+  load-pulumi-environment:
+    description: Load Pulumi dependencies
+    steps:
+      - pulumi/login
+      - python/install-packages:
+          pkg-manager: uv
+
+jobs:
+  pulumi-preview:
+    description: |
+      Preview Pulumi stack changes
+    executor: local-machine
+    parameters:
+      pulumi_stack:
+        description: Pulumi stack to preview
+        type: string
+    environment:
+      PULUMI_STACK: << parameters.pulumi_stack >>
+    steps:
+      - checkout
+      - setup-uv-environment
+      - lint-code
+      - static-analysis
+      - security-scan 
+      - load-pulumi-environment
+      - pulumi/preview:
+          stack: "${PULUMI_STACK}" 
+  
+  pulumi-update:
+    description: |
+      Update Pulumi stack
+    executor: local-machine
+    parameters:
+      pulumi_stack:
+        description: Pulumi stack to update
+        type: string
+    environment:
+      PULUMI_STACK: << parameters.pulumi_stack >>
+    steps:
+      - checkout
+      - setup-uv-environment
+      - lint-code
+      - static-analysis
+      - security-scan
+      - load-pulumi-environment
+      - pulumi/update:
+          stack: "${PULUMI_STACK}"
+          skip-preview: false
+
+  post-deployment-tests:
+    description: Run post-deployment validation tests
+    executor: local-machine
+    parameters:
+      stack_name:
+        type: string
+        description: The Pulumi stack name to test
+      path:
+        type: string
+        description: The path to the tests
+    steps:
+      - bats/install
+      - run:
+          name: Infrastructure validation tests
+          environment:
+            PULUMI_STACK: << parameters.stack_name >>
+          command: |
+            echo "Run bats infrastructure validation tests"
+            bats --tap << parameters.path >> > test-results.tap
+      - store_test_results:
+          path: test-results.tap
+      - store_artifacts:
+          path: test-results.tap
+
+workflows:
+  preview:
+    jobs:
+      - pulumi-preview:
+          context: *context
+          pulumi_stack: sandbox
+          filters: *on-push-main
+  update:
+    jobs:
+      - pulumi-preview:
+          context: *context
+          pulumi_stack: sandbox
+          filters: *on-tag-main
+      - approve sandbox:
+          name: "Approve sandbox deploy"
+          type: approval
+          requires:
+            - pulumi-preview
+          filters: *on-tag-main
+      - pulumi-update:
+          name: "Deploy to sandbox"
+          context: *context
+          pulumi_stack: sandbox
+          requires:
+            - Approve sandbox deploy
+          filters: *on-tag-main
+      - post-deployment-tests:
+          name: "Validate sandbox"
+          path: ./test
+          stack_name: sandbox
+          requires:
+            - Deploy to sandbox
+          filters: *on-tag-main
+      - approve nonprod:
+          name: "Approve nonprod deploy"
+          type: approval
+          requires:
+            - Validate sandbox
+          filters: *on-tag-main
+      - pulumi-update:
+          name: "Deploy to nonprod"
+          context: *context
+          pulumi_stack: nonprod
+          requires:
+            - Approve nonprod deploy
+          filters: *on-tag-main
+      - post-deployment-tests:
+          name: "Validate nonprod"
+          path: ./test
+          stack_name: nonprod
+          requires:
+            - Deploy to nonprod
+          filters: *on-tag-main
+      - approve prod:
+          name: "Approve prod deploy"
+          type: approval
+          requires:
+            - Validate nonprod
+          filters: *on-tag-main
+      - pulumi-update:
+          name: "Deploy to prod"
+          context: *context
+          pulumi_stack: prod
+          requires:
+            - Approve prod deploy
+          filters: *on-tag-main
+      - post-deployment-tests:
+          name: "Validate prod"
+          path: ./test
+          stack_name: prod
+          requires:
+            - Deploy to prod
+          filters: *on-tag-main
